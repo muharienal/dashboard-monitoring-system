@@ -101,8 +101,8 @@ No Node.js or npm is needed.
 ### Installation
 
 ```bash
-git clone https://github.com/muharienal/Dashboard-Monitoring-System.git
-cd Dashboard-Monitoring-System
+git clone https://github.com/muharienal/dashboard-monitoring-system.git
+cd dashboard-monitoring-system
 
 composer install
 cp .env.example .env
