@@ -1,222 +1,180 @@
-# DMS v2 – Dashboard Management System (Laravel)
+<div align="center">
 
-**PT Petrokopindo Cipta Selaras** · migrasi dari PHP native + Tableau Public ke **Laravel 11** dengan dashboard realtime bawaan.
+<img src="public/assets/img/logo-dms.svg" alt="DMS" width="90">
 
-- Tanpa npm / Node.js. Semua aset (Bootstrap, Font Awesome, Chart.js, SheetJS, font Inria Sans) sudah ada di `public/assets/vendor`, jadi aplikasi jalan walau server **tanpa internet**.
-- Folder `vendor/` (library PHP) sudah disertakan. `composer install` hanya perlu dijalankan kalau ingin memperbarui library.
-- Dashboard dihitung **langsung dari tabel `sheet_data`** (data inputan user) dan otomatis diperbarui ±15 detik setelah ada input baru. Tidak perlu Tableau, extract, atau publish ulang.
+# DMS v2: Dashboard Management System
+
+Daily availability and utilization monitoring for the vehicle and heavy equipment fleet of **PT Petrokopindo Cipta Selaras**, rebuilt from PHP native + Tableau Public into a single Laravel app with real-time dashboards.
+
+![Laravel](https://img.shields.io/badge/Laravel-11-FF2D20?logo=laravel&logoColor=white)
+![PHP](https://img.shields.io/badge/PHP-8.2%2B-777BB4?logo=php&logoColor=white)
+![MariaDB](https://img.shields.io/badge/MariaDB%20%2F%20MySQL-003545?logo=mariadb&logoColor=white)
+![Chart.js](https://img.shields.io/badge/Chart.js-4-FF6384?logo=chartdotjs&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-112%20passing-6C9A3B?logo=php&logoColor=white)
+![Status](https://img.shields.io/badge/status-deployed-success)
+
+</div>
 
 ---
 
-## 1. Kebutuhan server
+## Overview
 
-| Komponen | Versi |
-|---|---|
-| PHP | **8.2** atau lebih baru (server lama: `E:\php-8.2.x` ✔) |
-| Ekstensi PHP | `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `fileinfo`, `intl` (disarankan) |
-| Database | MariaDB ≥ 10.4 (server lama 10.4.32 ✔) atau MySQL ≥ 8.0.16 |
-| Web server | IIS (sudah ada `public/web.config`) atau Apache/XAMPP (sudah ada `public/.htaccess`) |
+Five fleet units (external transport, internal transport, and heavy equipment in three regions) record how many hours each vehicle spent **running, standby, broken, under repair, or in preventive maintenance** every day. The old system stored this in PHP pages and pushed it to Tableau Public, which meant manual extracts, stale numbers, and duplicated logic.
 
-## 2. Instalasi
+DMS v2 replaces both with one Laravel app:
 
-```bash
-# 1. Salin folder proyek ke server, mis. E:\www\dms
-# 2. Buat file konfigurasi
-copy .env.example .env          # (Linux: cp .env.example .env)
-php artisan key:generate
+- Dashboards are calculated **directly from the input table** and refresh about 15 seconds after new data is saved. No Tableau, extracts, or republishing.
+- The Tableau formulas were re-implemented in one place and checked against the old numbers.
+- All front-end libraries are bundled, so the app runs on a server **without internet access**.
 
-# 3. Edit .env → isi DB_DATABASE / DB_USERNAME / DB_PASSWORD (database BARU, mis. dms_laravel)
-#    dan APP_URL (mis. http://dms.petrokopindo.com)
+## Screenshots
 
-# 4. Buat database kosong, lalu buat tabel
-php artisan migrate --force
+| Home | Fleet unit dashboard |
+| :---: | :---: |
+| ![Home](docs/screenshots/home.jpg) | ![Fleet unit dashboard](docs/screenshots/dashboard-bidang.jpg) |
 
-# 5a. Data dari sistem lama (disarankan) → lihat bagian 3
-# 5b. Atau instalasi bersih (data master + admin awal):
-php artisan db:seed --force     # admin awal: admin / Admin#12345 (segera ganti)
+<sub>All data in the screenshots is fictitious.</sub>
 
-# 6. Optimasi untuk produksi
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
+## Features
+
+**Daily input**
+- Spreadsheet-style grid per fleet unit: enter running, broken, repair, and PM hours; standby is filled in automatically so each day adds up to 24 hours.
+- Keyboard-friendly (Enter, arrow keys, `Ctrl` + `S`), unsaved rows highlighted, daily totals and availability under the grid.
+- Import from and export to Excel.
+- Column permissions per role, enforced on the server, with conflict detection when two people edit the same cell.
+
+**Dashboards**
+- **Home**: fleet-wide availability, utilization, active units, repair hours, a written summary compared with the previous period, and progress per fleet unit.
+- **Fleet unit dashboard**: units per month and per day, hour composition, and the vehicles with the most repair hours.
+- **Availability, Utilization, Repairs, Reports**: cross-unit views with filters by year, month, date, fleet unit, and vehicle type, each exportable to Excel.
+- **Comparison**: ranks the five fleet units by availability and utilization, with change from the previous period.
+- **Monthly report** ready to print or save as PDF.
+- **TV mode**: a dark, auto-rotating full-screen dashboard for monitors.
+
+**Fleet and accounts**
+- Vehicle lifecycle: start date, deactivation with a reason, reactivation, transfer between types or units, and number changes, all without losing history.
+- Vehicle profile and quick search by number.
+- Change history (who changed what, and when).
+- Account management with online status, forced logout, and password reset requests.
+- Installable as a web app (PWA) with an offline page.
+
+## Under the Hood
+
+**Formulas.** Per-row calculations live in [`app/Support/JamKerja.php`](app/Support/JamKerja.php) and aggregates in [`app/Services/DashboardService.php`](app/Services/DashboardService.php):
+
+```text
+standby           = 24 − (running + broken + repair + PM)
+availability_rate = (running + standby) / 24 × 100
+utilization       = RUNNING if running > 4 with no broken/repair/PM hours, or running is the largest value
+                    STANDBY if not RUNNING and standby is the largest value
+                    BROKEN  otherwise
 ```
 
-**IIS:** arahkan *Physical Path* site ke folder `public\` (bukan root proyek). Pastikan modul **URL Rewrite** terpasang. Beri user IIS (`IIS_IUSRS`) hak tulis ke `storage\` dan `bootstrap\cache\`.
+**Legacy issues fixed during the migration**, among others:
+- Several endpoints of the old app could read, write, and delete data **without logging in**, and one was open to SQL injection.
+- Orphaned rows in a trigger-maintained pivot table inflated Tableau totals; dashboards now read the source table directly.
+- Saving sent whole rows, so maintenance staff could overwrite running hours entered by another team; saves now merge only the columns each role may edit.
+- Validation existed only in the browser, which let negative hours into the data; values are now validated on the server and by a database `CHECK` constraint.
 
-**Apache/XAMPP:** arahkan `DocumentRoot` ke folder `public/`.
+The full list, the Tableau-to-Laravel formula mapping, the old-to-new page map, and verification results are in [docs/TECHNICAL-NOTES.id.md](docs/TECHNICAL-NOTES.id.md) (Indonesian).
 
-## 3. Migrasi data dari sistem lama
+## Tech Stack
 
-Database lama (`db_dashboard`) **tidak diubah sama sekali**. Data dibaca lalu disalin ke database baru.
+| Layer | Technology |
+| --- | --- |
+| Backend | PHP 8.2, Laravel 11 |
+| Database | MariaDB 10.4+ / MySQL 8.0.16+ |
+| Frontend | Blade, Bootstrap 5, Font Awesome, Chart.js, SheetJS (all bundled in `public/assets/vendor`) |
+| Hosting | IIS (`public/web.config`) or Apache (`public/.htaccess`) |
+| Testing | PHPUnit feature tests for formulas, permissions, save conflicts, and dashboard figures |
+
+## Getting Started
+
+### Prerequisites
+
+- PHP 8.2+ with `pdo_mysql`, `mbstring`, `openssl`, `xml`, `ctype`, `fileinfo` (and `intl`, recommended)
+- Composer
+- MariaDB 10.4+ or MySQL 8.0.16+
+
+No Node.js or npm is needed.
+
+### Installation
 
 ```bash
-# .env: isi LEGACY_DB_DATABASE=db_dashboard (+ user/password bila berbeda)
+git clone https://github.com/muharienal/Dashboard-Monitoring-System.git
+cd Dashboard-Monitoring-System
+
+composer install
+cp .env.example .env
+php artisan key:generate
+```
+
+Create an empty database, set its name and credentials in `.env`, then:
+
+```bash
+php artisan migrate
+php artisan db:seed      # master data and the first admin account
+php artisan serve
+```
+
+Sign in with the admin account defined by `DMS_ADMIN_USERNAME` and `DMS_ADMIN_PASSWORD` in `.env` (default `admin` / `Admin#12345`), and **change the password right away**.
+
+For IIS or Apache, point the site to the `public/` folder and give the web server write access to `storage/` and `bootstrap/cache/`.
+
+### Migrating from the Old System
+
+The old `db_dashboard` database is only read, never changed:
+
+```bash
+# set LEGACY_DB_* in .env first
 php artisan dms:import-legacy --with-master-data
 ```
 
-Perintah aman diulang (idempotent). Hasil uji dengan dump `db_dashboard.sql` (11 Nov 2026):
+The command can safely be run more than once. See [docs/TECHNICAL-NOTES.id.md](docs/TECHNICAL-NOTES.id.md) for options and results.
 
-| Keterangan | Jumlah |
-|---|---|
-| Baris `sheet_data` diimpor | 316.167 |
-| Baris diperbaiki (jam negatif, standby 25/26/140, total ≠ 24) | 20 |
-| Status utilitas dihitung ulang dengan rumus yang berlaku | 6.923 (mayoritas data 2024, rumus lama) |
-| Kendaraan di riwayat tapi sudah tidak ada di master → dibuat **non-aktif** | 102 |
-| Baris `master_data` (form lama Jan 2025) yang belum ada di `sheet_data` | 8 |
-| Akun pengguna (password lama tetap berlaku) | 7 |
-
-Opsi: `--keep-utilitas` (pertahankan status utilitas lama), `--skip-users`.
-
-> **Catatan:** dump yang diterima terpotong di bagian paling akhir (tabel `user_sessions` dan definisi index). Tidak berpengaruh: sesi login sekarang dikelola Laravel, dan seluruh index/constraint didefinisikan ulang di migration.
-
-## 4. Peta halaman lama → baru
-
-URL lama otomatis dialihkan (redirect 301), jadi bookmark pengguna tetap jalan.
-
-| Lama (PHP native) | Baru (Laravel) | Isi |
-|---|---|---|
-| `login.php`, `logout.php` | `/login`, menu **Keluar** | Login email + password |
-| — | `/` **Beranda** | Ringkasan semua bidang + progres input hari ini |
-| `sheetAnglu / sheetAngdal / sheetAlberWil1pg / sheetAlberWil2pg / sheetAlberWil2fi` | `/input/{bidang}` **Input Data** | Form input harian |
-| `dashboardAnglu / Angdal / AlberWil1/2/3` | `/dashboard/summary/{bidang}` **Dashboard Bidang** | Availability, utilisasi, unit per bulan/hari, perbaikan terbanyak |
-| `availability.php` | `/dashboard/availability` **Availability** | Komposisi jam & availability per jenis |
-| `utilisasi.php` | `/dashboard/utilisasi` **Utilisasi** | Rata-rata unit jalan/standby/rusak per hari, per jenis |
-| `maintenance.php` | `/dashboard/maintenance` **Perbaikan** | Jam perbaikan per kendaraan per bidang |
-| `reports.php` + `GeneralReports.php` | `/dashboard/laporan` **Laporan** (tab Rekap / Detail per kendaraan) | Rekap per bidang & jenis, dan tabel jam per kendaraan per tanggal |
-| `masterKendaraan.php` | `/master/kendaraan` **Kendaraan** | Kendaraan, jenis, pengaturan bidang |
-| `account.php` | `/akun` **Akun** | Kelola akun, status online, paksa keluar |
-| — | `/profil` **Ganti Password** | |
-
-Semua dashboard punya filter Tahun / Bulan / Tanggal (dan Bidang / Jenis bila relevan), tombol **Excel**, dan indikator **Live**.
-
-## Siklus kendaraan (aktif, nonaktif, pindah, ganti nomor)
-
-| Situasi | Yang terjadi |
-|---|---|
-| Kendaraan baru | Diisi **Mulai beroperasi**. Kendaraan muncul di form input mulai tanggal itu, tidak muncul di tanggal sebelumnya (mencegah data "standby" palsu). |
-| Dinonaktifkan (dijual, rusak berat, dll.) | Pilih **Nonaktif mulai** (maks. hari ini) + alasan. Mulai tanggal itu kendaraan hilang dari form input. Tanggal sebelumnya masih bisa diisi bila ada yang terlewat. **Seluruh riwayat tetap ada** di dashboard, laporan, dan Excel. |
-| Diaktifkan kembali | Tombol **Aktifkan**. Kendaraan muncul lagi di form input. |
-| Pindah jenis/bidang | Ubah di halaman Kendaraan. Riwayat lama tetap tercatat di bidang/jenis saat data diinput. |
-| Ganti nomor (plat baru) | Ubah nomor. Riwayat ikut memakai nomor baru (relasi ID, bukan teks). |
-| Hapus | Hanya bisa bila belum punya riwayat sama sekali. |
-
-Data lama: tanggal mulai = data pertama, tanggal nonaktif = sehari setelah data terakhir (diisi otomatis oleh `php artisan migrate`).
-
-## 5. Rumus (padanan rumus Tableau)
-
-Semua rumus per baris ada di satu tempat: `app/Support/JamKerja.php`. Rumus agregat ada di `app/Services/DashboardService.php`.
-
-| Rumus Tableau | Implementasi Laravel |
-|---|---|
-| `AR JALAN + STANDBY = SUM(cal_jalan)+SUM(cal_standby)` | `SUM(jalan)+SUM(standby)` |
-| `AR PERBAIKAN+RUSAK+PM = SUM(cal_perbaikan)+SUM(cal_rusak)+SUM(cal_pm)+SUM(cal_jalan)+SUM(cal_standby)` | total jam semua status |
-| `AVAILABILITY RATE FIX = (AR JALAN+STANDBY / AR PERBAIKAN+RUSAK+PM) * 100` | sama persis |
-| `SUM([utilitas_x])/COUNTD([tanggal])` (bar & trend utilitas) | rata-rata unit berstatus x per hari |
-| `SUM([perbaikan])/COUNTD([tanggal])` (warna Maintenance) | "rata-rata jam/hari" di tooltip |
-| `SUM(amount)`, `SUM(utilitas_*)` (Utilitas Unit) | unit-hari dan jumlah per status |
-| Pie / Detail Report `SUM(pivot_values)` per `pivot_names` | dihitung langsung dari 5 kolom jam |
-| Parameter `Top N = 30` | `DMS_TOP_N_MAINTENANCE=30` di `.env` |
-
-Rumus per baris (dulu di JavaScript tiap halaman, sekarang dihitung ulang di **server**):
-
-```
-standby           = 24 − (jalan + rusak + perbaikan + pm)
-total_jam_kerja   = 24
-availability_rate = (jalan + standby) / 24 × 100
-status utilitas   = JALAN   bila (jalan > 4 dan rusak = perbaikan = pm = 0) atau jalan nilai terbesar
-                    STANDBY bila bukan JALAN dan standby nilai terbesar
-                    RUSAK   selain itu
-```
-
-**Verifikasi:** angka dashboard baru dibandingkan dengan rumus Tableau di database lama.
-- Oktober 2026, Angkutan Luar & Alber Wil 1 → **identik** (AR 99,92% / 99,21%, utilitas & maintenance sama).
-- Agustus 2025, Alber Wil 1 → Tableau lama **97,22%**, yang benar **97,04%**. Tableau menghitung 5.904 jam "hantu" dari 1.230 baris `availability_data` yatim (lihat bug #1).
-
-## 6. Bug & masalah sistem lama yang diperbaiki
-
-**Keamanan**
-1. `sheetSave.php`, `getDataByDate.php`, `koneksiKendaraan.php`, `koneksiBidang.php`, `search.php` **bisa diakses tanpa login**. Siapa pun bisa membaca, menulis, bahkan menghapus data kendaraan.
-2. `aksiAddUser.php` / `aksiEditUser.php` / `aksiHapusUser.php` tidak mengecek role. User non-admin (bahkan tanpa login) bisa membuat atau menghapus akun. Hapus akun via GET tanpa CSRF.
-3. `search.php` rentan **SQL injection** (`LIKE '%$search%'`).
-4. XSS di `account.php` (nama/email dicetak tanpa escape).
-5. Kredensial database ditulis ulang di 5 file. Sekarang hanya di `.env`.
-6. Tidak ada CSRF di semua form. Sekarang semua form & AJAX memakai token CSRF.
-7. Tidak ada pembatasan percobaan login. Sekarang 5x/menit per email+IP.
-
-**Logika & data**
-1. Trigger `after_insert/after_update` mengisi `availability_data`, tapi baris yang dihapus tidak ikut terhapus → **1.540 baris yatim** membuat angka Tableau dobel. Tabel pivot dihapus; dashboard dihitung langsung (tersedia view `v_availability_data` bila masih ingin konek Tableau).
-2. Validasi hanya di browser → ada data **jam negatif** (`jalan -116, standby 140`), total ≠ 24. Sekarang divalidasi di server + **CHECK constraint** di database.
-3. Simpan mengirim **seluruh baris** → user Pemeliharaan yang menyimpan setelah user Bidang **menimpa jam jalan** dengan nilai lama (begitu juga sebaliknya). Sekarang hanya kolom yang boleh diedit user yang dipakai. Bila dua orang mengubah sel yang sama, muncul peringatan konflik (perubahan tidak hilang).
-4. Hak edit kolom ditentukan dari **ID user yang di-hardcode** (`allowedJalan = [1,2,3,4,5]`, `allowedPm = [1,6]`) dan hanya di JavaScript. Sekarang berdasarkan role, dicek di server, dan bisa diatur per bidang ("Semua kolom terbuka", default aktif untuk Alber Wil 2 & 3 sesuai perilaku lama).
-5. Halaman Alber Wil 3 (`sheetAlberWil2fi`) sama sekali tanpa pengecekan hak edit. Sekarang mengikuti aturan yang sama.
-6. Rumus status utilitas pernah berubah → 6.923 baris (2024) memakai rumus berbeda. Sekarang dihitung ulang dengan satu rumus.
-7. Hapus kendaraan di master membuat riwayatnya "yatim" (nama tidak ada lagi). Kendaraan kini bisa **dinonaktifkan**; kendaraan dengan riwayat tidak bisa dihapus. Ganti nomor kendaraan otomatis berlaku ke riwayat (relasi ID, bukan teks).
-8. Riwayat menyimpan snapshot bidang & jenis, jadi data tetap akurat walau kendaraan dipindah bidang.
-9. Login role **Manajemen** diarahkan ke halaman input (tidak punya akses). Sekarang semua role ke Beranda.
-10. Tombol hapus di Manajemen Akun mengarah ke `delete_user.php` yang **tidak ada**.
-11. Status Online dihitung dari ada/tidaknya baris `user_sessions`, yang tidak pernah kedaluwarsa. Sekarang dari aktivitas sesi nyata (lifetime 480 menit).
-12. Tableau *Maintenance* memfilter nama bidang lama (`ALBER WIL 1 PG`, `ALBER WIL 2 FI`, …) yang sudah tidak dipakai. Chart *AR Operasional Car* ikut memasukkan *WHEEL LOADER* (dihitung dua kali). Keduanya diperbaiki.
-13. Input tanggal di masa depan tidak dicegah. Sekarang ditolak.
-14. `updated_at` lama tersimpan UTC. Saat impor dikonversi ke WIB.
-
-**Tampilan**
-- Satu layout Blade untuk semua halaman (sebelumnya sidebar disalin di 20+ file dan tidak konsisten: ada menu General Reports yang aktif di sebagian halaman saja).
-- Responsif untuk HP (menu geser), navigasi keyboard di form input (Enter/↑/↓, Ctrl+S), baris belum tersimpan ditandai, ringkasan total & availability per hari di bawah grid, peringatan sebelum meninggalkan halaman dengan perubahan belum disimpan.
-- Warna status mengikuti palet Tableau, dengan dua penyesuaian agar lolos uji buta warna: **STANDBY** sedikit lebih gelap (`#86c46f`), dan **PM sekarang biru** (`#3b74c4`) karena kuning PM lama hampir sama dengan oranye PERBAIKAN. Bisa diubah di `config/dms.php`.
-
-## 7. Perubahan perilaku yang perlu diketahui
-
-- **Trend Lines** di Dashboard Summary: bila satu bulan dipilih → trend **harian**; bila "Semua Bulan" → trend bulanan (di Tableau sumbu bulan menghasilkan satu titik saja ketika satu bulan dipilih).
-- **Laporan → Detail per kendaraan**: bila bulan dipilih → kolom per tanggal; bila "Semua Bulan" → kolom per bulan. Di Tableau kolom "hari" menjumlahkan tanggal yang sama dari bulan berbeda.
-- **Perbaikan** (dulu Maintenance) hanya menampilkan kendaraan dengan jam perbaikan > 0, diurutkan dari terbesar.
-- **Utilisasi** ditampilkan sebagai satu angka persen (unit berstatus jalan ÷ seluruh unit per hari), selain rata-rata unit per hari.
-- Workbook Alber Wil 2 memakai `ROUND()` pada utilitas, sedangkan bidang lain tidak. Sekarang seragam: tidak dibulatkan, ditampilkan 2 desimal.
-- Popup "Panduan Penggunaan" hanya tampil otomatis pada kunjungan pertama (bisa dibuka lagi lewat tombol Bantuan).
-
-## 8. Hak akses
-
-| Role | Dashboard | Input | Kolom yang bisa diisi | Master & Akun |
-|---|---|---|---|---|
-| Admin | ✔ | semua bidang | semua | ✔ |
-| Bidang | ✔ | semua bidang, atau dibatasi ke satu bidang (opsional) | Jalan, Rusak (+ Perbaikan, PM bila bidang "Semua kolom terbuka") | ✘ |
-| Pemeliharaan | ✔ | semua bidang | Perbaikan, PM (+ Jalan, Rusak bila "Semua kolom terbuka") | ✘ |
-| Manajemen | ✔ | ✘ | – | ✘ |
-
-## 9. Struktur database
-
-| Tabel | Isi |
-|---|---|
-| `bidang` | 5 bidang, kode URL, nama tampilan, urutan, opsi `input_semua_kolom` |
-| `jenis_kendaraan` | jenis per bidang (unik per bidang) |
-| `kendaraan` | nomor per jenis (unik), `is_active`, keterangan |
-| `sheet_data` | 1 baris = 1 kendaraan × 1 tanggal. FK kendaraan/bidang/jenis, 5 kolom jam, hasil hitung, `created_by`/`updated_by`. Unik `(kendaraan_id, tanggal)`, CHECK total = 24 |
-| `users`, `sessions` | akun & sesi login (status online, paksa logout) |
-| `cache` | cache aplikasi |
-| view `v_availability_data` | format pivot seperti tabel lama (opsional, untuk Tableau/BI eksternal) |
-
-## 10. Pengujian
+### Running Tests
 
 ```bash
-php vendor/bin/phpunit      # 39 test: rumus, hak akses, konflik simpan, angka dashboard
+php vendor/bin/phpunit
 ```
 
-## 11. Konfigurasi `.env` khusus DMS
+## Configuration
 
-| Variabel | Default | Keterangan |
-|---|---|---|
-| `DMS_REFRESH_DETIK` | 15 | Interval cek data baru (realtime) |
-| `DMS_TOP_N_MAINTENANCE` | 30 | Jumlah bar Maintenance di Dashboard Summary |
-| `SESSION_LIFETIME` | 480 | Menit sampai sesi idle berakhir |
-| `LEGACY_DB_*` | – | Database lama, hanya untuk `dms:import-legacy` |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DMS_REFRESH_DETIK` | `15` | Seconds between checks for new data |
+| `DMS_TOP_N_MAINTENANCE` | `30` | Number of vehicles in the "most repairs" chart |
+| `DMS_IDLE_MENIT` | `120` | Minutes without activity before automatic logout (`0` = off) |
+| `SESSION_LIFETIME` | `480` | Minutes until an idle session expires |
+| `LEGACY_DB_*` | | Old database, used only by `dms:import-legacy` |
 
-## 12. Struktur kode
+## Roles
 
+| Role | Dashboards | Input | Editable columns | Vehicles and accounts |
+| --- | --- | --- | --- | --- |
+| Admin | ✔ | All units | All | ✔ |
+| Fleet unit (*Bidang*) | ✔ | All units, or one assigned unit | Running, broken | ✘ |
+| Maintenance (*Pemeliharaan*) | ✔ | All units | Repair, PM | ✘ |
+| Management (*Manajemen*) | ✔ | ✘ | | ✘ |
+
+A unit can be set to "all columns open", which lets both input roles edit every column.
+
+## Project Structure
+
+```text
+app/
+├── Console/Commands/ImportLegacy.php   # migration from the old database
+├── Services/DashboardService.php       # all dashboard queries (Tableau replacement)
+├── Services/InputService.php           # validation, column permissions, merge, conflicts
+└── Support/JamKerja.php                # per-row formulas
+resources/views/                        # Blade: layout, input, dashboards, reports, TV mode
+public/assets/                          # CSS, JS, fonts, and bundled vendor libraries
+docs/
+├── TECHNICAL-NOTES.id.md               # detailed technical notes (Indonesian)
+└── CHANGELOG.id.txt                    # release notes for each update package (Indonesian)
+tests/Feature/
 ```
-app/Support/JamKerja.php            rumus per baris (satu sumber kebenaran)
-app/Support/Filter.php              filter Tahun/Bulan/Tanggal/Bidang/Jenis → rentang tanggal ber-index
-app/Services/DashboardService.php   semua query dashboard (pengganti Tableau)
-app/Services/InputService.php       simpan input: validasi, hak kolom, merge, deteksi konflik
-app/Console/Commands/ImportLegacy.php   migrasi data lama
-resources/views/                    Blade (layout, input, dashboard, master, akun)
-public/assets/js/                   app.js (helper), input.js, dashboards.js
-```
+
+## Author
+
+**Muhammad Arienal Haq** ([@muharienal](https://github.com/muharienal)), IT, PT Petrokopindo Cipta Selaras
